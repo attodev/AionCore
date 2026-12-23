@@ -3,7 +3,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use aionui_ai_agent::protocol::events::tool_call::{AcpToolCallEventData, AcpToolCallSessionUpdateKind};
+use aionui_ai_agent::protocol::events::tool_call::{
+    AcpToolCallEventData, AcpToolCallSessionUpdateKind, AcpToolCallStatus,
+};
 use aionui_ai_agent::protocol::events::{AgentStreamEvent, FinishEventData};
 use aionui_api_types::WebSocketMessage;
 use aionui_common::{ErrorChain, normalize_keys_to_snake_case};
@@ -78,6 +80,17 @@ impl BackgroundStreamWatcher {
                 "hidden": false,
             }),
         ));
+        // A call that failed on its own (opencode died) takes its approval request with it.
+        if matches!(call.update.status, Some(AcpToolCallStatus::Failed)) {
+            self.broadcaster.broadcast(WebSocketMessage::new(
+                "confirmation.remove",
+                json!({
+                    "user_id": self.user_id,
+                    "conversation_id": self.conversation_id,
+                    "id": call.update.tool_call_id,
+                }),
+            ));
+        }
         StreamPersistenceAdapter::new(
             self.user_id.clone(),
             self.conversation_id.clone(),
@@ -351,6 +364,18 @@ mod tests {
         let rows = rig.rows("acp_tool_call").await;
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].status.as_deref(), Some("finish"));
+    }
+
+    #[tokio::test]
+    async fn failed_call_after_the_turn_no_longer_waits_for_approval() {
+        let mut rig = rig_for(true).await;
+        rig.tool("tool_call", "ses_child:c1", "pending", true);
+        rig.tool("tool_call_update", "ses_child:c1", "failed", true);
+        let frames = rig.frames(REPORT_QUIET * 3).await;
+        let removed: Vec<_> = frames.iter().filter(|f| f.name == "confirmation.remove").collect();
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].data["id"], "ses_child:c1");
+        assert_eq!(rig.rows("acp_tool_call").await[0].status.as_deref(), Some("error"));
     }
 
     #[tokio::test]

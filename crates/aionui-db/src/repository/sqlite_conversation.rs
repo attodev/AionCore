@@ -1210,12 +1210,13 @@ impl IConversationRepository for SqliteConversationRepository {
     }
 
     async fn list_stale_runtime_messages(&self) -> Result<Vec<StaleRuntimeMessageRow>, DbError> {
+        // fork(opencode): 'acp_tool_call' added; its cards kept spinning after a restart
         let rows = sqlx::query(
             "SELECT c.user_id, m.* FROM messages m \
              INNER JOIN conversations c ON c.id = m.conversation_id \
              WHERE m.position = 'left' \
                AND m.status IN ('work', 'pending') \
-               AND m.type IN ('text', 'thinking', 'tool_call', 'tool_group') \
+               AND m.type IN ('text', 'thinking', 'tool_call', 'tool_group', 'acp_tool_call') \
              ORDER BY m.created_at ASC",
         )
         .fetch_all(&self.pool)
@@ -1671,6 +1672,27 @@ mod tests {
         assert_eq!(found.r#type, "gemini");
         assert_eq!(found.status.as_deref(), Some("pending"));
         assert!(!found.pinned);
+    }
+
+    #[tokio::test]
+    async fn stale_runtime_messages_include_acp_tool_cards() {
+        let (repo, _db) = setup().await;
+        let conv = sample_conversation(SYSTEM_USER_ID);
+        repo.create(&conv).await.unwrap();
+        for (id, status) in [("open", "work"), ("done", "finish")] {
+            let mut card = sample_message(&conv.id);
+            card.id = id.to_owned();
+            card.r#type = "acp_tool_call".to_owned();
+            card.position = Some("left".to_owned());
+            card.status = Some(status.to_owned());
+            repo.insert_message(SYSTEM_USER_ID, &card).await.unwrap();
+        }
+
+        let stale = repo.list_stale_runtime_messages().await.unwrap();
+        assert_eq!(
+            stale.iter().map(|r| r.message.id.as_str()).collect::<Vec<_>>(),
+            ["open"]
+        );
     }
 
     #[tokio::test]

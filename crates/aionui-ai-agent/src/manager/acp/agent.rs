@@ -609,6 +609,8 @@ pub struct AcpAgentManager {
 
     /// Mutex for serializing session operations (new/load/send).
     session_lock: Mutex<()>,
+
+    pub(super) exit_settled: super::process_exit_fork::ExitSettled, // fork(opencode)
 }
 
 impl AcpAgentManager {
@@ -697,6 +699,7 @@ impl AcpAgentManager {
             process,
             protocol,
             session_lock: Mutex::new(()),
+            exit_settled: Default::default(), // fork(opencode)
             permission_router,
             skill_manager,
             domain_event_tx,
@@ -1564,6 +1567,7 @@ impl crate::agent_task::IAgentTask for AcpAgentManager {
                     let mut session = self.session.write().await;
                     session.record_close_reason(Some(close_reason));
                 }
+                self.wait_for_exit_cleanup().await; // fork(opencode)
                 self.runtime.emit_error_data(send_error.stream_error().clone());
                 Err(send_error)
             }

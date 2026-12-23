@@ -87,7 +87,7 @@ impl ConversationService {
 }
 
 fn classify_recovery_action(row: &MessageRow) -> StartupRecoveryAction {
-    if matches!(row.r#type.as_str(), "tool_call" | "tool_group") {
+    if matches!(row.r#type.as_str(), "tool_call" | "tool_group" | "acp_tool_call") {
         return StartupRecoveryAction::SettleToolRow;
     }
     if message_has_visible_content(row) {
@@ -131,6 +131,19 @@ fn settle_tool_row_content(row_type: &str, content: &str) -> Option<String> {
                 }
             }
             changed.then(|| value.to_string())
+        }
+        // fork(opencode): ACP cards keep their status in `update` and know no "canceled"
+        "acp_tool_call" => {
+            let status = value
+                .get_mut("update")?
+                .as_object_mut()?
+                .entry("status")
+                .or_insert_with(Default::default);
+            if matches!(status.as_str(), Some("completed" | "failed")) {
+                return None;
+            }
+            *status = "failed".into();
+            Some(value.to_string())
         }
         _ => None,
     }
@@ -176,7 +189,7 @@ mod tests {
 
     #[test]
     fn stale_tool_rows_classify_as_settle() {
-        for ty in ["tool_call", "tool_group"] {
+        for ty in ["tool_call", "tool_group", "acp_tool_call"] {
             let row = MessageRow {
                 id: "m".into(),
                 conversation_id: "c".into(),
@@ -224,6 +237,23 @@ mod tests {
 
         let all_done = serde_json::json!([{"call_id": "a", "status": "Success"}]).to_string();
         assert!(settle_tool_row_content("tool_group", &all_done).is_none());
+    }
+
+    #[test]
+    fn settle_fails_an_acp_card_left_running() {
+        for status in ["pending", "in_progress"] {
+            let card = serde_json::json!({
+                "session_id": "ses_1",
+                "update": {"tool_call_id": "t1", "title": "touch a.txt", "status": status},
+            })
+            .to_string();
+            let out = settle_tool_row_content("acp_tool_call", &card).expect("rewritten");
+            let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["update"]["status"], "failed");
+            assert_eq!(v["update"]["title"], "touch a.txt", "only the status changes");
+        }
+        let done = serde_json::json!({"update": {"status": "completed"}}).to_string();
+        assert!(settle_tool_row_content("acp_tool_call", &done).is_none());
     }
 
     #[test]

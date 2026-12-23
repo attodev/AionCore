@@ -296,6 +296,7 @@ pub(super) async fn build(
     let arc = Arc::new(agent);
     arc.start_permission_handler();
     arc.start_session_event_tracker(notification_rx);
+    arc.start_exit_cleanup(); // fork(opencode)
     CatalogForwarder::spawn(
         ctx.user_id.clone(),
         arc.agent_id().to_owned(),

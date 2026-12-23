@@ -11,6 +11,7 @@ pub mod hooks;
 pub mod legacy_session_model;
 pub(crate) mod mode_normalize;
 pub mod permission_router;
+mod process_exit_fork; // fork(opencode)
 pub mod session;
 mod stderr_error_extractor;
 

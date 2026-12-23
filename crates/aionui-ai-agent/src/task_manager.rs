@@ -336,6 +336,19 @@ impl IWorkerTaskManager for WorkerTaskManagerImpl {
                     return None;
                 }
 
+                // fork(opencode): a subagent asks after its parent's turn; killing it drops the request unseen
+                let open_approvals = agent.get_confirmations().len();
+                if open_approvals > 0 {
+                    info!(
+                        conversation_id = %entry.key(),
+                        idle_ms,
+                        open_approvals,
+                        reason = %"OpenApproval",
+                        "Idle scan: open approval request protects idle agent"
+                    );
+                    return None;
+                }
+
                 if let Some(expires_at) = self.active_leases.active_until(entry.key()) {
                     debug!(
                         conversation_id = %entry.key(),
@@ -408,6 +421,7 @@ mod tests {
         status: Option<ConversationStatus>,
         last_activity: AtomicI64,
         live_background_tasks: usize,
+        waits_for_approval: bool,
         killed: Arc<std::sync::atomic::AtomicUsize>,
         event_tx: broadcast::Sender<AgentStreamEvent>,
     }
@@ -422,6 +436,7 @@ mod tests {
                 status,
                 last_activity: AtomicI64::new(now_ms()),
                 live_background_tasks: 0,
+                waits_for_approval: false,
                 killed: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
                 event_tx,
             }
@@ -486,7 +501,13 @@ mod tests {
         }
     }
 
-    impl IMockAgent for MockAgent {}
+    impl IMockAgent for MockAgent {
+        fn get_confirmations(&self) -> Vec<aionui_common::Confirmation> {
+            let ask = serde_json::json!({"id": "a", "call_id": "a", "description": "", "options": []});
+            let ask = self.waits_for_approval.then(|| serde_json::from_value(ask).unwrap());
+            ask.into_iter().collect()
+        }
+    }
 
     fn make_options(conversation_id: &str) -> BuildTaskOptions {
         BuildTaskOptions::new(AgentSessionContext {
@@ -1008,6 +1029,20 @@ mod tests {
 
         assert!(captured.contains("reason=LiveBackgroundTask"));
         assert!(captured.contains("live_background_tasks=1"));
+    }
+
+    // fork(opencode): an opencode subagent asks after its parent's turn has finished
+    #[test]
+    fn collect_idle_skips_tasks_waiting_for_an_approval() {
+        let mgr = WorkerTaskManagerImpl::new(Arc::new(|_| async { unreachable!() }.boxed()));
+        let mut agent =
+            MockAgent::new("conv-ask", Some(ConversationStatus::Finished)).with_last_activity(now_ms() - 600_000);
+        agent.waits_for_approval = true;
+        let cell: OnceCell<ManagedAgentTask> = OnceCell::new();
+        cell.set(managed_instance(mock_instance(agent))).ok();
+        mgr.tasks.insert("conv-ask".into(), Arc::new(cell));
+
+        assert!(mgr.collect_idle(300_000).is_empty());
     }
 
     #[test]

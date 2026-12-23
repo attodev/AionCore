@@ -17,6 +17,7 @@ files=(
   crates/aionui-ai-agent/src/factory/opencode_fork.rs
   crates/aionui-ai-agent/src/factory/opencode_shell_env.js
   crates/aionui-ai-agent/src/factory/opencode_first_start_fork.rs
+  crates/aionui-ai-agent/src/manager/acp/process_exit_fork.rs
   crates/aionui-conversation/src/background_stream/permission_fork.rs
   crates/aionui-conversation/src/background_stream/report_fork.rs
   docs/fork/opencode-probe-notes.md
@@ -52,6 +53,17 @@ hook $F/acp.rs 'super::opencode_fork::apply_opencode_env(&deps, &ctx, &config, &
 hook $F/mod.rs 'mod opencode_first_start_fork; // fork(opencode)' 'opencode_first_start_fork module declaration'
 hook $F/acp.rs 'let is_opencode = params.config.backend.as_deref() == Some("opencode"); // fork(opencode)' 'first start limited to opencode'
 hook $F/acp.rs 'super::opencode_first_start_fork::first_start_alone(is_opencode, start).await?; // fork(opencode)' 'first start runs alone'
+M=crates/aionui-ai-agent/src/manager/acp
+hook $F/acp.rs 'arc.start_exit_cleanup(); // fork(opencode)' 'process exit cleanup start'
+hook $M/mod.rs 'mod process_exit_fork; // fork(opencode)' 'process_exit_fork module declaration'
+hook $M/agent.rs 'pub(super) exit_settled: super::process_exit_fork::ExitSettled, // fork(opencode)' 'exit cleanup state'
+hook $M/agent.rs 'exit_settled: Default::default(), // fork(opencode)' 'exit cleanup state init'
+hook $M/agent.rs 'self.wait_for_exit_cleanup().await; // fork(opencode)' 'cards settle before the error frame'
+T=crates/aionui-ai-agent/src/task_manager.rs
+hook $T "// fork(opencode): a subagent asks after its parent's turn" 'open approval protects from the idle scan'
+hook $T "// fork(opencode): an opencode subagent asks after" 'idle scan test'
+hook crates/aionui-db/src/repository/sqlite_conversation.rs "// fork(opencode): 'acp_tool_call' added" 'ACP cards in startup recovery query'
+hook crates/aionui-conversation/src/startup_recovery.rs '// fork(opencode): ACP cards keep their status' 'ACP cards settled at startup'
 B=crates/aionui-conversation/src/background_stream.rs
 hook $B 'mod permission_fork; // fork(opencode)' 'permission_fork module declaration'
 hook $B 'self.forward_permission_between_turns(&ev); // fork(opencode)' 'between-turn permission delivery'
