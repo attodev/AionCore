@@ -23,6 +23,8 @@
 //!   until the unprompted turn's own Finish. Full parity — segments,
 //!   persistence, `turn.completed` — because it IS the normal relay.
 
+mod permission_fork; // fork(opencode)
+
 use std::sync::Arc;
 
 use aionui_ai_agent::protocol::events::MessageLifecyclePhase;
@@ -230,6 +232,7 @@ impl BackgroundStreamWatcher {
             // Title-only watchers (ACP manager instances) stop here: orphan
             // turns and card refreshes are Session-instance semantics.
             if self.title_only {
+                self.forward_permission_between_turns(&ev); // fork(opencode)
                 continue;
             }
             // While a user turn is active its own relay owns the stream.

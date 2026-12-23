@@ -11,6 +11,7 @@ pub(super) struct FactoryContext {
     pub workspace: String,
     pub is_custom_workspace: bool,
     pub runtime_env: Vec<(String, String)>,
+    pub source: Option<String>, // fork(opencode)
 }
 
 impl FactoryContext {
@@ -21,6 +22,7 @@ impl FactoryContext {
             workspace: context.workspace.path.clone(),
             is_custom_workspace: context.workspace.is_custom,
             runtime_env: context.runtime_env.clone(),
+            source: context.conversation.source.clone(), // fork(opencode)
         })
     }
 }

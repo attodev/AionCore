@@ -19,6 +19,9 @@ pub const OPENCODE_PROVIDER_ID: &str = "newapi";
 const OPENCODE_BACKEND: &str = "opencode";
 const KEY_ENV: &str = "AIONUI_NEWAPI_KEY";
 const CONFIG_DIR_NAME: &str = "opencode-config";
+/// opencode loads every file in `<config dir>/plugins`.
+const SHELL_ENV_PLUGIN_PATH: &str = "plugins/aionui-shell-env.js";
+const SHELL_ENV_PLUGIN: &str = include_str!("opencode_shell_env.js");
 
 /// Enabled models of the managed provider, in stored order.
 pub struct OpencodeProviderInput {
@@ -29,7 +32,11 @@ pub struct OpencodeProviderInput {
 /// Pure: builds the opencode 2.x config that exposes only the managed provider.
 /// `requested_model` accepts `newapi/<id>` or `<id>`; unknown values fall back to
 /// the first model. Returns `None` when there is no model to offer.
-pub fn build_opencode_config(input: &OpencodeProviderInput, requested_model: Option<&str>) -> Option<Value> {
+pub fn build_opencode_config(
+    input: &OpencodeProviderInput,
+    requested_model: Option<&str>,
+    unattended: bool,
+) -> Option<Value> {
     let first = input.models.first()?;
     let requested = requested_model.map(|m| {
         m.strip_prefix(OPENCODE_PROVIDER_ID)
@@ -54,6 +61,7 @@ pub fn build_opencode_config(input: &OpencodeProviderInput, requested_model: Opt
             { "action": "provider.use", "resource": "*", "effect": "deny" },
             { "action": "provider.use", "resource": OPENCODE_PROVIDER_ID, "effect": "allow" }
         ],
+        "permissions": permission_rules(unattended),
         "providers": {
             OPENCODE_PROVIDER_ID: {
                 "name": "New API",
@@ -63,6 +71,48 @@ pub fn build_opencode_config(input: &OpencodeProviderInput, requested_model: Opt
             }
         }
     }))
+}
+
+/// opencode allows everything by default. A shell command has the user's full rights, a web
+/// request can carry workspace content out, and neither they nor paths outside the workspace
+/// should run unseen. Reads and edits inside the workspace stay unprompted.
+///
+/// With nobody there to answer, a request would block the run for good, so everything that
+/// would ask is denied instead; opencode then hides the tool and the turn completes.
+fn permission_rules(unattended: bool) -> Value {
+    let effect = if unattended { "deny" } else { "ask" };
+    let mut rules: Vec<Value> = ["shell", "external_directory", "webfetch", "websearch"]
+        .iter()
+        .map(|action| json!({ "action": action, "resource": "*", "effect": effect }))
+        .collect();
+    if unattended {
+        // opencode's own defaults ask before reading these.
+        rules.extend([
+            json!({ "action": "read", "resource": "*.env", "effect": "deny" }),
+            json!({ "action": "read", "resource": "*.env.*", "effect": "deny" }),
+            json!({ "action": "read", "resource": "*.env.example", "effect": "allow" }),
+        ]);
+    }
+    Value::Array(rules)
+}
+
+/// True when nobody is expected to watch the conversation: it belongs to a chat channel, or a
+/// scheduled task created it for one run.
+fn is_unattended(source: Option<&str>, config: &AcpBuildExtra) -> bool {
+    config.unattended || source.is_some_and(|s| matches!(s, "telegram" | "lark" | "dingtalk" | "weixin"))
+}
+
+/// Writes the plugin that removes the gateway key from the environment of shell commands.
+/// Unchanged content is left alone because running opencode processes watch the file.
+fn install_shell_env_plugin(config_dir: &Path) -> std::io::Result<()> {
+    let path = config_dir.join(SHELL_ENV_PLUGIN_PATH);
+    if std::fs::read_to_string(&path).is_ok_and(|current| current == SHELL_ENV_PLUGIN) {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&path, SHELL_ENV_PLUGIN)
 }
 
 /// True when `chosen` is what `requested` (`newapi/<id>` or `<id>`) asked for.
@@ -126,6 +176,7 @@ pub(super) async fn apply_opencode_env(
         &ctx.user_id,
         backend,
         requested_model,
+        is_unattended(ctx.source.as_deref(), config),
         &inherited,
         spec,
     )
@@ -186,6 +237,7 @@ async fn apply_env(
     user_id: &str,
     backend: Option<&str>,
     requested_model: Option<&str>,
+    unattended: bool,
     inherited: &[String],
     spec: &mut CommandSpec,
 ) {
@@ -197,18 +249,21 @@ async fn apply_env(
     // Fail closed: the opencode backend always gets an overlay. Without a usable
     // managed provider it is deny-all, so neither the user's global config nor
     // opencode's own cloud models are reachable.
-    let mut vars = match managed_overlay(repo, encryption_key, user_id, requested_model).await {
+    let mut vars = match managed_overlay(repo, encryption_key, user_id, requested_model, unattended).await {
         Ok((config, api_key)) => opencode_env(&config, &api_key),
         Err(reason) => {
             tracing::warn!(reason, "opencode managed provider unusable; applying deny-all overlay");
             deny_all_env()
         }
     };
-    // An empty config dir keeps opencode from merging the user's global config; it is
+    // A config dir of our own (it holds only the plugin below) keeps opencode from merging the user's global config; it is
     // used even when it cannot be created (a missing directory holds no user config).
     let config_dir = data_dir.join(CONFIG_DIR_NAME);
     if let Err(e) = std::fs::create_dir_all(&config_dir) {
         tracing::warn!(error = %e, "cannot create opencode config dir");
+    }
+    if let Err(e) = install_shell_env_plugin(&config_dir) {
+        tracing::warn!(error = %e, "cannot install the opencode shell env plugin; shell commands can read the gateway key");
     }
     vars.push(EnvVar {
         name: "OPENCODE_CONFIG_DIR".into(),
@@ -265,6 +320,7 @@ async fn managed_overlay(
     encryption_key: &[u8; 32],
     user_id: &str,
     requested_model: Option<&str>,
+    unattended: bool,
 ) -> Result<(Value, String), &'static str> {
     let row = match repo.find_by_id(user_id, MANAGED_PROVIDER_ID).await {
         Ok(Some(row)) => row,
@@ -280,7 +336,8 @@ async fn managed_overlay(
         base_url: row.base_url.clone(),
         models: enabled_models(&row.models, row.model_enabled.as_deref()),
     };
-    let config = build_opencode_config(&input, requested_model).ok_or("managed provider has no enabled models")?;
+    let config =
+        build_opencode_config(&input, requested_model, unattended).ok_or("managed provider has no enabled models")?;
     Ok((config, api_key))
 }
 
@@ -332,9 +389,89 @@ mod tests {
         env.iter().find(|e| e.name == name).map(|e| e.value.as_str())
     }
 
+    fn effects(unattended: bool) -> Vec<(String, String, String)> {
+        let c = build_opencode_config(&input(&["a"]), None, unattended).unwrap();
+        let text = |v: &Value| v.as_str().unwrap().to_owned();
+        c["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (text(&r["action"]), text(&r["resource"]), text(&r["effect"])))
+            .collect()
+    }
+
+    fn rule(action: &str, resource: &str, effect: &str) -> (String, String, String) {
+        (action.into(), resource.into(), effect.into())
+    }
+
+    #[test]
+    fn attended_config_asks_before_shell_web_and_outside_paths() {
+        assert_eq!(
+            effects(false),
+            [
+                rule("shell", "*", "ask"),
+                rule("external_directory", "*", "ask"),
+                rule("webfetch", "*", "ask"),
+                rule("websearch", "*", "ask"),
+            ]
+        );
+    }
+
+    #[test]
+    fn unattended_config_never_asks() {
+        assert_eq!(
+            effects(true),
+            [
+                rule("shell", "*", "deny"),
+                rule("external_directory", "*", "deny"),
+                rule("webfetch", "*", "deny"),
+                rule("websearch", "*", "deny"),
+                rule("read", "*.env", "deny"),
+                rule("read", "*.env.*", "deny"),
+                rule("read", "*.env.example", "allow"),
+            ]
+        );
+    }
+
+    #[test]
+    fn channel_and_scheduled_conversations_are_unattended() {
+        let user = AcpBuildExtra::default();
+        for source in ["telegram", "lark", "dingtalk", "weixin"] {
+            assert!(is_unattended(Some(source), &user), "{source}");
+        }
+        assert!(!is_unattended(Some("aionui"), &user));
+        assert!(!is_unattended(None, &user));
+        // A task bound to the user's own conversation leaves it attended.
+        let bound = AcpBuildExtra {
+            cron_job_id: Some("cron_1".into()),
+            ..Default::default()
+        };
+        assert!(!is_unattended(Some("aionui"), &bound));
+        let scheduled = AcpBuildExtra {
+            unattended: true,
+            ..Default::default()
+        };
+        assert!(is_unattended(Some("aionui"), &scheduled));
+    }
+
+    #[test]
+    fn shell_env_plugin_removes_the_key_and_is_rewritten_only_when_changed() {
+        assert!(SHELL_ENV_PLUGIN.contains(&format!("delete event.env.{KEY_ENV}")));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(SHELL_ENV_PLUGIN_PATH);
+        install_shell_env_plugin(dir.path()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SHELL_ENV_PLUGIN);
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        install_shell_env_plugin(dir.path()).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), written);
+        std::fs::write(&path, "tampered").unwrap();
+        install_shell_env_plugin(dir.path()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SHELL_ENV_PLUGIN);
+    }
+
     #[test]
     fn config_matches_contract() {
-        let cfg = build_opencode_config(&input(&["gpt-4o", "gpt-4o-mini"]), None).unwrap();
+        let cfg = build_opencode_config(&input(&["gpt-4o", "gpt-4o-mini"]), None, false).unwrap();
         assert_eq!(cfg["model"], "newapi/gpt-4o");
         assert_eq!(cfg["update"], "disable");
         assert_eq!(
@@ -357,16 +494,16 @@ mod tests {
     fn requested_model_selected_when_listed() {
         let i = input(&["gpt-4o", "gpt-4o-mini"]);
         for req in ["newapi/gpt-4o-mini", "gpt-4o-mini"] {
-            let cfg = build_opencode_config(&i, Some(req)).unwrap();
+            let cfg = build_opencode_config(&i, Some(req), false).unwrap();
             assert_eq!(cfg["model"], "newapi/gpt-4o-mini");
         }
-        let cfg = build_opencode_config(&i, Some("nope")).unwrap();
+        let cfg = build_opencode_config(&i, Some("nope"), false).unwrap();
         assert_eq!(cfg["model"], "newapi/gpt-4o");
     }
 
     #[test]
     fn odd_model_ids_survive() {
-        let cfg = build_opencode_config(&input(&["vendor/model x", "모델-1", "a\"b"]), None).unwrap();
+        let cfg = build_opencode_config(&input(&["vendor/model x", "모델-1", "a\"b"]), None, false).unwrap();
         let back: Value = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
         let models = back["providers"]["newapi"]["models"].as_object().unwrap();
         for id in ["vendor/model x", "모델-1", "a\"b"] {
@@ -385,12 +522,12 @@ mod tests {
 
     #[test]
     fn no_models_means_no_config() {
-        assert!(build_opencode_config(&input(&[]), None).is_none());
+        assert!(build_opencode_config(&input(&[]), None, false).is_none());
     }
 
     #[test]
     fn env_never_contains_key_in_config() {
-        let cfg = build_opencode_config(&input(&["m"]), None).unwrap();
+        let cfg = build_opencode_config(&input(&["m"]), None, false).unwrap();
         let env = opencode_env(&cfg, SECRET);
         assert!(!env_value(&env, "OPENCODE_CONFIG_CONTENT").unwrap().contains(SECRET));
         assert_eq!(env_value(&env, "AIONUI_NEWAPI_KEY"), Some(SECRET));
@@ -449,7 +586,7 @@ mod tests {
     }
 
     async fn run(f: &Fixture, backend: Option<&str>, model: Option<&str>, spec: &mut CommandSpec) {
-        apply_env(&f.repo, &KEY, f.dir.path(), USER, backend, model, &[], spec).await;
+        apply_env(&f.repo, &KEY, f.dir.path(), USER, backend, model, false, &[], spec).await;
     }
 
     fn deny_all_json() -> Value {
@@ -497,7 +634,7 @@ mod tests {
 
     #[test]
     fn finalize_env_blanks_inherited_opencode_vars_but_not_the_overlay() {
-        let cfg = build_opencode_config(&input(&["m"]), None).unwrap();
+        let cfg = build_opencode_config(&input(&["m"]), None, false).unwrap();
         let mut overlay = opencode_env(&cfg, SECRET);
         for (n, v) in [
             ("OPENCODE_CONFIG_PROJECT_DISABLE", "1"),
@@ -559,6 +696,7 @@ mod tests {
             USER,
             Some("opencode"),
             None,
+            false,
             &inherited,
             &mut spec,
         )
@@ -602,7 +740,15 @@ mod tests {
             Some(cfg_dir.to_str().unwrap())
         );
         assert!(cfg_dir.is_dir());
-        assert_eq!(std::fs::read_dir(&cfg_dir).unwrap().count(), 0);
+        // Nothing but the plugin: any other file here would be merged into opencode's config.
+        let names = |dir: &Path| -> Vec<_> {
+            std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect()
+        };
+        assert_eq!(names(&cfg_dir), ["plugins"]);
+        assert_eq!(names(&cfg_dir.join("plugins")), ["aionui-shell-env.js"]);
     }
 
     #[tokio::test]
@@ -685,6 +831,7 @@ mod tests {
             USER,
             Some("opencode"),
             None,
+            false,
             &[],
             &mut spec,
         )
@@ -738,7 +885,18 @@ mod tests {
         let blocker = f.dir.path().join("blocker");
         std::fs::write(&blocker, b"x").unwrap();
         let mut spec = CommandSpec::default();
-        apply_env(&f.repo, &KEY, &blocker, USER, Some("opencode"), None, &[], &mut spec).await;
+        apply_env(
+            &f.repo,
+            &KEY,
+            &blocker,
+            USER,
+            Some("opencode"),
+            None,
+            false,
+            &[],
+            &mut spec,
+        )
+        .await;
         let expected = blocker.join("opencode-config");
         assert_eq!(
             env_value(&spec.env, "OPENCODE_CONFIG_DIR"),

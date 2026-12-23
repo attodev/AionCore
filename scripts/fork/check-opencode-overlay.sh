@@ -15,6 +15,8 @@ files=(
   crates/aionui-runtime/src/opencode_fork/bundle.rs
   crates/aionui-app/src/commands/opencode_bundle_fork.rs
   crates/aionui-ai-agent/src/factory/opencode_fork.rs
+  crates/aionui-ai-agent/src/factory/opencode_shell_env.js
+  crates/aionui-conversation/src/background_stream/permission_fork.rs
   docs/fork/opencode-probe-notes.md
   docs/fork/opencode-overlay.md
 )
@@ -45,6 +47,17 @@ hook $A/cmd_prepare_managed_resources.rs 'clis: opencode_clis, // fork(opencode)
 F=crates/aionui-ai-agent/src/factory
 hook $F/mod.rs 'mod opencode_fork; // fork(opencode)' 'opencode_fork module declaration (factory)'
 hook $F/acp.rs 'super::opencode_fork::apply_opencode_env(&deps, &ctx, &config, &mut command_spec).await; // fork(opencode)' 'env overlay call'
+B=crates/aionui-conversation/src/background_stream.rs
+hook $B 'mod permission_fork; // fork(opencode)' 'permission_fork module declaration'
+hook $B 'self.forward_permission_between_turns(&ev); // fork(opencode)' 'between-turn permission delivery'
+hook crates/aionui-ai-agent/src/factory/context.rs 'pub source: Option<String>, // fork(opencode)' 'conversation source field'
+hook crates/aionui-ai-agent/src/factory/context.rs 'source: context.conversation.source.clone(), // fork(opencode)' 'conversation source for unattended detection'
+hook crates/aionui-api-types/src/agent_build_extra.rs 'pub unattended: bool,' 'unattended build field'
+hook crates/aionui-cron/src/executor.rs 'extra.insert("unattended".to_owned(), serde_json::Value::Bool(true)); // fork(opencode)' 'scheduled runs marked unattended'
+hook crates/aionui-cron/src/executor.rs 'assert_eq!(extra["unattended"], true); // fork(opencode)' 'scheduled run test'
+hook crates/aionui-cron/src/executor.rs 'assert!(extra.get("unattended").is_none()); // fork(opencode)' 'bound conversation test'
+hook crates/aionui-ai-agent/tests/acp_agent_integration.rs 'unattended: false, // fork(opencode)' 'AcpBuildExtra literal'
+hook crates/aionui-ai-agent/tests/prompt_pipeline_integration.rs 'unattended: false, // fork(opencode)' 'AcpBuildExtra literal'
 
 # The resolver hook must be the first statement of resolve_command_path.
 negs=$((negs + 1))
@@ -70,7 +83,7 @@ c=$(grep -c opencode_fork $F/acp.rs || true)
 
 # Marker lines in pre-existing files must equal the hooks checked above.
 negs=$((negs + 1))
-total=$(grep -rF 'fork(opencode)' crates --include=*.rs --include=Cargo.toml | wc -l)
+total=$(grep -rF 'fork(opencode)' crates --include=*.rs --include=*.js --include=Cargo.toml | wc -l)
 owned=0
 for f in "${files[@]}"; do
   [ -f "$f" ] && [ "${f#crates/}" != "$f" ] && owned=$((owned + $(grep -cF 'fork(opencode)' "$f" || true)))

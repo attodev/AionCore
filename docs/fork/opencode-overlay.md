@@ -17,6 +17,8 @@ Each source file starts with a `// fork(opencode): ... — see docs/fork/opencod
 | `crates/aionui-runtime/src/opencode_fork/bundle.rs` | Download of the locked asset, SHA-256 check, tar.gz / zip extraction, placement in the bundle |
 | `crates/aionui-app/src/commands/opencode_bundle_fork.rs` | Glue that runs the bundling step inside `prepare-managed-resources` |
 | `crates/aionui-ai-agent/src/factory/opencode_fork.rs` | Provider config JSON and the environment overlay for the `opencode` backend |
+| `crates/aionui-ai-agent/src/factory/opencode_shell_env.js` | opencode plugin that hides the gateway key from shell commands |
+| `crates/aionui-conversation/src/background_stream/permission_fork.rs` | Sends an ACP permission request that arrives between turns to the UI |
 | `docs/fork/opencode-probe-notes.md` | Observed facts about opencode 2.6.7 that the overlay relies on |
 | `scripts/fork/check-opencode-overlay.sh` | Verifies files and hooks are present |
 | `docs/fork/opencode-overlay.md` | This document |
@@ -33,6 +35,11 @@ Every hook carries the marker `fork(opencode)`. Find them all with `grep -rn "fo
 | `crates/aionui-app/src/commands/cmd_prepare_managed_resources.rs` | `let opencode_clis = super::opencode_bundle_fork::bundle_for_contract(&output_root).await?; // fork(opencode)` and `clis: opencode_clis, // fork(opencode)` | Put opencode into the bundle and into the contract | The first line goes right before the `ManagedResourcesContract { ... }` literal (after `output_root` and `runtime_key` exist); the second replaces the `clis: Vec::new()` field value in that literal. |
 | `crates/aionui-ai-agent/src/factory/mod.rs` | `mod opencode_fork; // fork(opencode)` | Declare module | Add to the `mod` list |
 | `crates/aionui-ai-agent/src/factory/acp.rs` | `super::opencode_fork::apply_opencode_env(&deps, &ctx, &config, &mut command_spec).await; // fork(opencode)` | Inject the opencode environment overlay | Immediately after the `apply_acp_launch_policy(...)` call and before `command_spec` is consumed (skill args, spawn). Before the policy call the overlay could be overwritten; after consumption it would have no effect. |
+| `crates/aionui-ai-agent/src/factory/context.rs` | `source` field and its assignment, both `// fork(opencode)` | The overlay needs the conversation source to detect channel conversations | Copy from `context.conversation.source` |
+| `crates/aionui-api-types/src/agent_build_extra.rs` | `pub unattended: bool` in `AcpBuildExtra` | Carries the cron marker to the spawn | Keep `#[serde(default)]`; the two `AcpBuildExtra` literals in `crates/aionui-ai-agent/tests/` set it |
+| `crates/aionui-cron/src/executor.rs` | `extra.insert("unattended"...); // fork(opencode)` | Marks a conversation created for one scheduled run | In `build_conversation_extra`, inside the `NewConversationExecution` branch only |
+| `crates/aionui-conversation/src/background_stream.rs` | `mod permission_fork; // fork(opencode)` | Declare module | Add above the `use` lines |
+| `crates/aionui-conversation/src/background_stream.rs` | `self.forward_permission_between_turns(&ev); // fork(opencode)` | An opencode subagent outlives the turn that started it. Without this its approval request reaches no one: the conversation stays in `waiting_confirmation` and the card only appears after the conversation is reopened | First statement inside `if self.title_only {`, before the `continue`. Drop both lines and the file if upstream delivers between-turn ACP content (iOfficeAI/AionCore#1045) |
 | `crates/aionui-runtime/Cargo.toml` | `wiremock.workspace = true # fork(opencode)` in `[dev-dependencies]` | Download tests | Re-add at the end of the section; if missing from the workspace table add it to the root `Cargo.toml` too |
 
 ## Mechanical / generated changes
@@ -56,11 +63,14 @@ Every hook carries the marker `fork(opencode)`. Find them all with `grep -rn "fo
 | Managed provider | `newapi-managed` (from the newapi overlay); models with `model_enabled[id] == false` are excluded |
 | With a usable provider | `OPENCODE_CONFIG_CONTENT` (JSON), `AIONUI_NEWAPI_KEY` (the key), `OPENCODE_DISABLE_AUTOUPDATE=1`, `OPENCODE_CONFIG_DIR=<data_dir>/opencode-config`, `OPENCODE_CONFIG=""`, `OPENCODE_DISABLE_PROJECT_CONFIG=1`, `OPENCODE_CONFIG_PROJECT_DISABLE=1` (alias, takes precedence), `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` |
 | Without one (fail closed) | A deny-all config, `OPENCODE_DISABLE_AUTOUPDATE=1`, `OPENCODE_CONFIG_DIR`, `OPENCODE_CONFIG=""`, `OPENCODE_DISABLE_PROJECT_CONFIG=1`, `OPENCODE_CONFIG_PROJECT_DISABLE=1`, `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`, and `AIONUI_NEWAPI_KEY=""` (empty, shadowing any key inherited from the shell or the backend environment) |
-| Config JSON | `"update": "disable"`; provider id `newapi` with `"package": "@opencode/ai/providers/openai-compatible"` and `settings.baseURL` = managed provider `base_url`; `settings.apiKey` = `{env:AIONUI_NEWAPI_KEY}` (the key itself is never in the JSON); `policies` = deny `provider.use` on `*`, then allow `provider.use` on `newapi` |
+| Config JSON | `"update": "disable"`; provider id `newapi` with `"package": "@opencode/ai/providers/openai-compatible"` and `settings.baseURL` = managed provider `base_url`; `settings.apiKey` = `{env:AIONUI_NEWAPI_KEY}` (the key itself is never in the JSON); `policies` = deny `provider.use` on `*`, then allow `provider.use` on `newapi`; `permissions` = see the next row |
+| Tool approval | `permissions` = ask for `shell`, `external_directory`, `webfetch` and `websearch`, all on `*`. Every shell command, web request and path outside the workspace needs an answer in the conversation; reads and edits inside the workspace do not. Applies in `build` and `plan`, to subagents and to shell calls made from Code Mode (probe notes). "Always allow" is stored by opencode per project in its own database (`~/.local/share/opencode`): a command prefix such as `echo *` for shell, the site for `webfetch`, everything for `websearch` |
+| Tool approval, unattended | The same four actions are denied instead of asked, and so is reading `*.env` (opencode asks for that by default). opencode hides denied tools from the model, so the turn completes instead of waiting for good. Unattended = conversation `source` is a chat channel (`telegram`, `lark`, `dingtalk`, `weixin`), or `extra.unattended` is true, which cron sets on conversations it creates for a single run |
+| Gateway key in shell commands | `<data dir>/opencode-config/plugins/aionui-shell-env.js`, rewritten at spawn when it differs, removes `AIONUI_NEWAPI_KEY` from the environment of every shell command |
 | Model ids inside opencode | `newapi/<model id>` |
 | Why `OPENCODE_CONFIG_DIR` | Without it opencode merges the user's `~/.config/opencode/opencode.json` (see probe notes). The overlay never writes to the user's home and does not touch `XDG_*`. |
 | Why `OPENCODE_DISABLE_PROJECT_CONFIG` | opencode loads `<cwd>/opencode.json` and `<cwd>/.opencode/opencode.json` even with `OPENCODE_CONFIG_DIR` and `OPENCODE_CONFIG_CONTENT` set; a repository could declare its own provider plus an `allow` policy and receive prompts and code. The flag closes both locations (probe notes). Side effect: project agents and project MCP servers/instructions from project config are ignored too. |
-| Why `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT` | Since opencode 2.3.1 the user's `~/.claude/CLAUDE.md` is added to the system prompt when the global `AGENTS.md` is missing, and the overlay's config dir is empty by design. Personal instructions from another tool would be sent to the gateway with every request. The flag restores the 2.3.0 behaviour (probe notes). |
+| Why `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT` | Since opencode 2.3.1 the user's `~/.claude/CLAUDE.md` is added to the system prompt when the global `AGENTS.md` is missing, and the overlay's config dir has no `AGENTS.md` by design. Personal instructions from another tool would be sent to the gateway with every request. The flag restores the 2.3.0 behaviour (probe notes). |
 | Inherited `OPENCODE_*` | Every other `OPENCODE_*` variable the child would inherit (from `agent_process_env()` or already in the spec) is set to an empty value, so a user's shell settings (`OPENCODE_FLAGS`, `OPENCODE_MODELS_URL`, `OPENCODE_CLI_CONFIG_CONTENT`, ...) are not visible to opencode. Only names are logged, at `info`. |
 | Provider `enabled` flag | The managed provider row's own `enabled` flag is not consulted; only its key and per-model `model_enabled` are. |
 | Logging | The key and the config JSON are never logged |
@@ -95,7 +105,10 @@ opencode is also a built-in chat-tab agent (agent `53861a53`) and can be used by
 - The user's own `OPENCODE_*` shell settings are ignored (blanked for spawned opencode).
 - A resumed conversation whose stored model is not a newapi model falls back to the first model.
 
-This follows from the requirement that opencode reaches only the gateway. Making the overlay conditional (for example only for the code tab) would be a product decision, not a code detail.
+- Shell commands, web requests and paths outside the workspace wait for approval.
+- Channel bots and conversations a scheduled task creates cannot use those at all; they can still read and edit the workspace. A task that needs a shell command must be bound to an existing conversation, where it asks and waits until someone answers.
+
+This follows from the requirement that opencode reaches only the gateway, and from shell commands having the user's full rights. Making the overlay conditional (for example only for the code tab) would be a product decision, not a code detail.
 
 ## Syncing with upstream
 
@@ -104,7 +117,7 @@ This follows from the requirement that opencode reaches only the gateway. Making
 3. Then: `git rebase --onto feat/newapi-login "$old_newapi" feat/opencode-code-tab`.
 4. Expected conflicts: only the hook lines above (and `Cargo.toml` / `Cargo.lock`). Re-add the one-liners from the hooks table; for `Cargo.lock` take upstream's and rebuild.
 5. Run `bash scripts/fork/check-opencode-overlay.sh` and `bash scripts/fork/check-newapi-overlay.sh`.
-6. `cargo test -p aionui-runtime -p aionui-ai-agent -p aionui-app`, `cargo clippy -p aionui-runtime -p aionui-ai-agent -p aionui-app --all-targets -- -D warnings`, `cargo fmt --all -- --check`.
+6. `cargo test -p aionui-runtime -p aionui-ai-agent -p aionui-conversation -p aionui-cron -p aionui-app`, `cargo clippy -p aionui-runtime -p aionui-ai-agent -p aionui-conversation -p aionui-cron -p aionui-app --all-targets -- -D warnings`, `cargo fmt --all -- --check`.
 7. Update "Overlay base" at the top of this file to the new upstream commit.
 
 ## Commit layout
@@ -117,7 +130,7 @@ The branch is kept as three commits: (1) fork-owned files, (2) hooks and mechani
 - Only `linux-x64` and `darwin-arm64` are locked. On other platforms bundling is skipped with a warning. The probe notes were recorded on linux-x64 only; the `darwin-arm64` binary was bundled and detected but the probes were not re-run on macOS.
 - Installer packaging and a fork release are not done.
 - After a re-login a running opencode process keeps the old key until its runtime is restarted.
-- opencode 2.x allows paths outside the project by default; no policy is added yet.
-- The API key is visible to shell commands that opencode runs (inherent to env injection).
+- An approved shell command can still get the API key on purpose, by reading the environment of the parent opencode process (`ps eww -p $PPID`), because both run as the same user. Stdio MCP servers inherit opencode's whole environment, key included. Closing either needs the key kept out of the opencode process, e.g. a local proxy in AionCore.
+- A scheduled task bound to an existing conversation still blocks on its first approval request until it is answered.
 - The scratch directory used for downloads lives inside `--bundle-out` and can be left behind if the process is killed.
 - The comment and `--help` text in `cmd_prepare_managed_resources.rs` still say no CLIs are bundled; left untouched to keep the upstream diff minimal.

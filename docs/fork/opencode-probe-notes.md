@@ -54,7 +54,7 @@ The pin moved from 2.3.2 to 2.6.7. Run on macOS arm64 with the final overlay env
 | Provider restriction | Managed overlay with `evil` providers in the global config and both project locations: model options are `['newapi/a']`; prompts go only to `/v1/chat/completions` on the configured base URL with the overlay key. Same as 2.3.2 |
 | Deny-all | `session/new` fails with `No models are available` (`errorName: CatalogNotReady`), also with `evil` configs and `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` set. Same as 2.3.2 |
 | ACP surface | Same `initialize` capabilities, `configOptions` (`model`, `effort`, `mode` = `build` / `plan`) and tool names. New: a `session_info_update` during the first turn |
-| Shell tool | In `build` mode a `shell` call runs without a `session/request_permission`, and the command can read `AIONUI_NEWAPI_KEY`. Same as 2.3.2 |
+| Shell tool, no `permissions` in the config | In `build` mode a `shell` call runs without a `session/request_permission`, and the command can read `AIONUI_NEWAPI_KEY`. Same as 2.3.2. **The overlay must set `permissions`** |
 | Pinned assets | `opencode-linux-x64.tar.gz` SHA-256 `528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217`; `opencode-darwin-arm64.zip` SHA-256 `d9e33dc8611784f98bfdf290a43fa3cd08c6c3da81e241bea583fe09c728ce51`. Both downloaded and hashed locally; they match the digests GitHub publishes. `opencode --version` prints `v2.6.7` |
 | Model and mode switch | `session/set_config_option` to `newapi/b` and `plan` is applied; the gateway receives `b` |
 | `~/.claude/CLAUDE.md` | Not sent with `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`; still sent without it, so the flag is still needed |
@@ -62,6 +62,34 @@ The pin moved from 2.3.2 to 2.6.7. Run on macOS arm64 with the final overlay env
 | Key on disk | Not found under the throwaway `HOME`, config dir or workspace |
 | Session database | A session created by 2.3.2 loads and continues in 2.6.7, and then loads again in 2.3.2. Upstream calls its SQLite migrations forward-only, so only this small case is known to work backwards |
 | AionCore end to end | `prepare-managed-resources` bundles 2.6.7; AionCore in bundled mode, after a stubbed newapi login, creates a conversation with `newapi/gpt-b` and `plan`, stores the reply, and resumes it with its history after an AionCore restart |
+
+### Approval rules (2.6.7, darwin-arm64)
+
+With `permissions` = ask for `shell` `*` and `external_directory` `*`:
+
+| Question | Result |
+|---|---|
+| `shell` in `build` and `plan` | `session/request_permission` with `once` / `always` / `reject`; nothing runs before the answer. `reject` ends the turn with `cancelled`, and the conversation accepts the next message |
+| `once` / `always` | After `once` the same command asks again; after `always` it does not. `always` for `echo three >> three.txt` stores `shell` `echo *` for the project |
+| `general` and `explore` subagents | Ask too, although `explore` ships with its own shell allow. The request usually arrives after the parent turn has ended |
+| `shell` from Code Mode (`execute`) | Asks; the request is titled `execute` |
+| `read` / `write` inside the workspace | No request |
+| `read` / `write` outside the workspace | Ask |
+| Several shell calls in one step | Asked one after another, not at the same time |
+| Between-turn request through AionCore | Without the `permission_fork` hook: listed by `GET /api/conversations/{id}/confirmations` but no websocket frame. With it: one `acp_permission` frame with its own `msg_id`; approving it runs the command |
+
+### Web tools, deny rules and the shell env plugin (2.6.7, darwin-arm64)
+
+| Question | Result |
+|---|---|
+| `webfetch` / `websearch` without rules | Offered and run without a request |
+| The same with an ask rule | `session/request_permission`, titled with the URL or the query |
+| `shell`, `webfetch`, `websearch` denied | Removed from the tool list, also for subagents and Code Mode; a call to them returns a tool error and the turn ends with `end_turn` |
+| `external_directory` / `read` `*.env` denied | Tool error `permission.rejected`; the turn ends with `end_turn` |
+| `$AIONUI_NEWAPI_KEY` and `env` in a shell command, with the plugin | Unset, in the main agent, a `general` subagent and Code Mode |
+| `ps eww -p $PPID` in a shell command, with the plugin | **Still shows the key** |
+| Code Mode reading `process` | `Unknown identifier 'process'` |
+| Through AionCore: `source` `telegram`, and a cron job with `execution_mode` `new_conversation` run by `/run` | No approval request, conversation back to `idle`, command not run |
 
 Not run for 2.6.7: anything on linux-x64 (only the asset hash was checked), a real gateway or model, MCP servers through ACP, `debug config` / `debug agents`, and the "Other routes" row.
 

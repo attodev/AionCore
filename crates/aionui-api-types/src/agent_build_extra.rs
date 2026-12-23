@@ -87,6 +87,9 @@ pub struct AcpBuildExtra {
     pub thought_level: Option<String>,
     #[serde(default)]
     pub cron_job_id: Option<String>,
+    /// fork(opencode): a scheduled task created this conversation for one run.
+    #[serde(default)]
+    pub unattended: bool,
     #[serde(default)]
     pub team_mcp_stdio_config: Option<TeamMcpStdioConfig>,
     #[serde(default)]

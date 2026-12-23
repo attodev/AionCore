@@ -1205,6 +1205,7 @@ async fn build_conversation_extra(
     extra.insert("cron_job_id".to_owned(), serde_json::Value::String(job.id.clone()));
     extra.insert("cronJobId".to_owned(), serde_json::Value::String(job.id.clone()));
     if matches!(purpose, ConversationPurpose::NewConversationExecution) {
+        extra.insert("unattended".to_owned(), serde_json::Value::Bool(true)); // fork(opencode)
         extra.insert(
             "exclude_auto_inject_skills".to_owned(),
             serde_json::Value::Array(vec![serde_json::Value::String("cron".to_owned())]),
@@ -1861,6 +1862,7 @@ mod tests {
 
         assert_eq!(extra["cron_job_id"], "cron_test1");
         assert_eq!(extra["exclude_auto_inject_skills"], serde_json::json!(["cron"]));
+        assert_eq!(extra["unattended"], true); // fork(opencode)
         assert!(extra.get("preset_enabled_skills").is_none());
     }
 
@@ -1877,6 +1879,7 @@ mod tests {
         assert_eq!(extra["cron_job_id"], "cron_test1");
         assert!(extra.get("exclude_auto_inject_skills").is_none());
         assert!(extra.get("preset_enabled_skills").is_none());
+        assert!(extra.get("unattended").is_none()); // fork(opencode)
     }
 
     #[tokio::test]

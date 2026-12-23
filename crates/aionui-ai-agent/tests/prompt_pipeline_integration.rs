@@ -47,6 +47,7 @@ async fn fixture_params(
         current_model_id: None,
         thought_level: None,
         cron_job_id: None,
+        unattended: false, // fork(opencode)
         team_mcp_stdio_config: None,
         mcp_server_ids: None,
         session_mcp_servers: vec![],
