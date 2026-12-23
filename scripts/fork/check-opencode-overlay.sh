@@ -16,6 +16,7 @@ files=(
   crates/aionui-app/src/commands/opencode_bundle_fork.rs
   crates/aionui-ai-agent/src/factory/opencode_fork.rs
   crates/aionui-ai-agent/src/factory/opencode_shell_env.js
+  crates/aionui-ai-agent/src/factory/opencode_first_start_fork.rs
   crates/aionui-conversation/src/background_stream/permission_fork.rs
   crates/aionui-conversation/src/background_stream/report_fork.rs
   docs/fork/opencode-probe-notes.md
@@ -48,6 +49,9 @@ hook $A/cmd_prepare_managed_resources.rs 'clis: opencode_clis, // fork(opencode)
 F=crates/aionui-ai-agent/src/factory
 hook $F/mod.rs 'mod opencode_fork; // fork(opencode)' 'opencode_fork module declaration (factory)'
 hook $F/acp.rs 'super::opencode_fork::apply_opencode_env(&deps, &ctx, &config, &mut command_spec).await; // fork(opencode)' 'env overlay call'
+hook $F/mod.rs 'mod opencode_first_start_fork; // fork(opencode)' 'opencode_first_start_fork module declaration'
+hook $F/acp.rs 'let is_opencode = params.config.backend.as_deref() == Some("opencode"); // fork(opencode)' 'first start limited to opencode'
+hook $F/acp.rs 'super::opencode_first_start_fork::first_start_alone(is_opencode, start).await?; // fork(opencode)' 'first start runs alone'
 B=crates/aionui-conversation/src/background_stream.rs
 hook $B 'mod permission_fork; // fork(opencode)' 'permission_fork module declaration'
 hook $B 'self.forward_permission_between_turns(&ev); // fork(opencode)' 'between-turn permission delivery'

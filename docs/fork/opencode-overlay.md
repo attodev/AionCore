@@ -17,6 +17,7 @@ Each source file starts with a `// fork(opencode): ... — see docs/fork/opencod
 | `crates/aionui-runtime/src/opencode_fork/bundle.rs` | Download of the locked asset, SHA-256 check, tar.gz / zip extraction, placement in the bundle |
 | `crates/aionui-app/src/commands/opencode_bundle_fork.rs` | Glue that runs the bundling step inside `prepare-managed-resources` |
 | `crates/aionui-ai-agent/src/factory/opencode_fork.rs` | Provider config JSON and the environment overlay for the `opencode` backend |
+| `crates/aionui-ai-agent/src/factory/opencode_first_start_fork.rs` | Lets the first opencode of the process start alone |
 | `crates/aionui-ai-agent/src/factory/opencode_shell_env.js` | opencode plugin that hides the gateway key from shell commands |
 | `crates/aionui-conversation/src/background_stream/permission_fork.rs` | Sends an ACP permission request that arrives between turns to the UI |
 | `crates/aionui-conversation/src/background_stream/report_fork.rs` | Shows and stores what opencode sends after a turn: the parent's report on a subagent, and the subagent's tool calls |
@@ -36,6 +37,8 @@ Every hook carries the marker `fork(opencode)`. Find them all with `grep -rn "fo
 | `crates/aionui-app/src/commands/cmd_prepare_managed_resources.rs` | `let opencode_clis = super::opencode_bundle_fork::bundle_for_contract(&output_root).await?; // fork(opencode)` and `clis: opencode_clis, // fork(opencode)` | Put opencode into the bundle and into the contract | The first line goes right before the `ManagedResourcesContract { ... }` literal (after `output_root` and `runtime_key` exist); the second replaces the `clis: Vec::new()` field value in that literal. |
 | `crates/aionui-ai-agent/src/factory/mod.rs` | `mod opencode_fork; // fork(opencode)` | Declare module | Add to the `mod` list |
 | `crates/aionui-ai-agent/src/factory/acp.rs` | `super::opencode_fork::apply_opencode_env(&deps, &ctx, &config, &mut command_spec).await; // fork(opencode)` | Inject the opencode environment overlay | Immediately after the `apply_acp_launch_policy(...)` call and before `command_spec` is consumed (skill args, spawn). Before the policy call the overlay could be overwritten; after consumption it would have no effect. |
+| `crates/aionui-ai-agent/src/factory/mod.rs` | `mod opencode_first_start_fork; // fork(opencode)` | Declare module | Add to the `mod` list |
+| `crates/aionui-ai-agent/src/factory/acp.rs` | `let is_opencode = ...; // fork(opencode)` and `super::opencode_first_start_fork::first_start_alone(is_opencode, start).await?; // fork(opencode)` | opencode creates or migrates its database while starting, without a lock; several first starts at once make all but one exit (probe: 3 of 4 fresh homes with 4 parallel starts, 2.6.7) | Wrap the `AcpAgentManager::build(...)` future, which covers the spawn and the ACP `initialize` reply |
 | `crates/aionui-ai-agent/src/factory/context.rs` | `source` field and its assignment, both `// fork(opencode)` | The overlay needs the conversation source to detect channel conversations | Copy from `context.conversation.source` |
 | `crates/aionui-api-types/src/agent_build_extra.rs` | `pub unattended: bool` in `AcpBuildExtra` | Carries the cron marker to the spawn | Keep `#[serde(default)]`; the two `AcpBuildExtra` literals in `crates/aionui-ai-agent/tests/` set it |
 | `crates/aionui-cron/src/executor.rs` | `extra.insert("unattended"...); // fork(opencode)` | Marks a conversation created for one scheduled run | In `build_conversation_extra`, inside the `NewConversationExecution` branch only |
@@ -139,6 +142,7 @@ The branch is kept as three commits: (1) fork-owned files, (2) hooks and mechani
 - After a re-login a running opencode process keeps the old key until its runtime is restarted.
 - An approved shell command can still get the API key on purpose, by reading the environment of the parent opencode process (`ps eww -p $PPID`), because both run as the same user. Stdio MCP servers inherit opencode's whole environment, key included. Closing either needs the key kept out of the opencode process, e.g. a local proxy in AionCore.
 - opencode does not mark the end of a report it sends between turns, so AionCore ends it after 5 s without output (180 s after a tool call or a thought). A longer pause splits the report into two messages.
+- Only conversations wait for the first opencode start. The agent health check (`custom_agent_probe`), a second AionCore and an opencode the user runs in a terminal share the same database and are not held back.
 - An idle opencode process is stopped after 10 minutes without output, and with it a subagent whose single command runs silently for longer than that after the turn has ended.
 - A scheduled task bound to an existing conversation still blocks on its first approval request until it is answered.
 - The scratch directory used for downloads lives inside `--bundle-out` and can be left behind if the process is killed.

@@ -5,6 +5,7 @@ mod acp_launch_policy;
 pub(crate) mod aionrs;
 mod antigravity;
 mod context;
+mod opencode_first_start_fork; // fork(opencode)
 mod opencode_fork; // fork(opencode)
 
 use std::path::PathBuf;

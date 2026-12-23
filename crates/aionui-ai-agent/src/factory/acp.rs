@@ -288,7 +288,10 @@ pub(super) async fn build(
     let skill_mgr = deps.skill_manager.clone();
     let catalog_tx = deps.agent_registry.catalog_sender();
 
-    let (agent, domain_rx, notification_rx) = AcpAgentManager::build(params, skill_mgr, &catalog_tx).await?;
+    let is_opencode = params.config.backend.as_deref() == Some("opencode"); // fork(opencode)
+    let start = AcpAgentManager::build(params, skill_mgr, &catalog_tx);
+    let (agent, domain_rx, notification_rx) =
+        super::opencode_first_start_fork::first_start_alone(is_opencode, start).await?; // fork(opencode)
 
     let arc = Arc::new(agent);
     arc.start_permission_handler();
