@@ -73,6 +73,8 @@ impl AcpAgentManager {
         let this = Arc::clone(self);
         tokio::spawn(async move {
             while let Some(notif) = notification_rx.recv().await {
+                // fork(opencode): a subagent may work long after its turn; output means not idle
+                this.runtime.bump_activity();
                 this.apply_notification_to_session(&notif).await;
             }
         });

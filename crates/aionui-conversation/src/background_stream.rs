@@ -24,6 +24,7 @@
 //!   persistence, `turn.completed` — because it IS the normal relay.
 
 mod permission_fork; // fork(opencode)
+mod report_fork; // fork(opencode)
 
 use std::sync::Arc;
 
@@ -73,6 +74,7 @@ pub(crate) struct BackgroundStreamWatcher {
     /// session titles and leave every other frame to the existing ACP
     /// delivery paths (orphan turns / card refreshes are Session semantics).
     pub title_only: bool,
+    pub reports_between_turns: bool, // fork(opencode)
     /// Expiry for a pending `MessageLifecycle{Started}` (see
     /// [`PENDING_STARTED_TTL`]); injectable so tests can use a short bound.
     pub pending_started_ttl: std::time::Duration,
@@ -233,6 +235,7 @@ impl BackgroundStreamWatcher {
             // turns and card refreshes are Session-instance semantics.
             if self.title_only {
                 self.forward_permission_between_turns(&ev); // fork(opencode)
+                self.deliver_report_between_turns(&ev, &mut rx).await; // fork(opencode)
                 continue;
             }
             // While a user turn is active its own relay owns the stream.
@@ -574,6 +577,7 @@ mod tests {
             persistence: RuntimePersistenceCoordinator::new(Arc::clone(&runtime_state)),
             runtime_state: Arc::clone(&runtime_state),
             title_only,
+            reports_between_turns: false, // fork(opencode)
             pending_started_ttl,
         };
         let handle = tokio::spawn(watcher.run(tx.subscribe()));

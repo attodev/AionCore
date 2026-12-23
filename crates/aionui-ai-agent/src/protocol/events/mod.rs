@@ -451,6 +451,60 @@ mod tests {
         assert_eq!(json["data"]["update"]["rawInput"]["command"], "echo hi");
     }
 
+    /// Frames as opencode 2.6.7 `acp` emits them while a `subagent` runs next to
+    /// its parent (captured on the wire; ids shortened).
+    fn child_session_notification(mut update: serde_json::Value) -> SessionNotification {
+        update["_meta"] = json!({
+            "opencode/child-session": { "id": "ses_child", "parentID": "ses_parent", "depth": 1, "title": "d" }
+        });
+        serde_json::from_value(json!({ "sessionId": "ses_parent", "update": update })).unwrap()
+    }
+
+    #[test]
+    fn child_session_prose_and_state_stay_out_of_the_parent_transcript() {
+        for update in [
+            json!({ "sessionUpdate": "agent_message_chunk", "messageId": "msg_c", "content": { "type": "text", "text": "child0 " } }),
+            json!({ "sessionUpdate": "agent_thought_chunk", "messageId": "msg_c", "content": { "type": "text", "text": "child0 " } }),
+            json!({ "sessionUpdate": "plan", "entries": [{ "content": "x", "priority": "low", "status": "pending" }] }),
+            json!({ "sessionUpdate": "usage_update", "used": 10, "size": 100 }),
+        ] {
+            let kind = update["sessionUpdate"].clone();
+            let events = session_notification_to_events(&child_session_notification(update));
+            assert!(events.is_empty(), "{kind} of a child session leaked: {events:?}");
+        }
+    }
+
+    #[test]
+    fn parent_message_chunk_with_unrelated_meta_is_kept() {
+        let notif: SessionNotification = serde_json::from_value(json!({
+            "sessionId": "ses_parent",
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "parent0 " },
+                "_meta": { "other": true }
+            }
+        }))
+        .unwrap();
+
+        let events = session_notification_to_events(&notif);
+        assert!(matches!(&events[..], [AgentStreamEvent::Text(data)] if data.content == "parent0 "));
+    }
+
+    #[test]
+    fn child_session_tool_calls_are_kept_and_marked() {
+        for update in [
+            json!({ "sessionUpdate": "tool_call", "toolCallId": "ses_child:c1", "title": "d: shell", "kind": "execute", "status": "pending" }),
+            json!({ "sessionUpdate": "tool_call_update", "toolCallId": "ses_child:c1", "status": "completed" }),
+        ] {
+            let events = session_notification_to_events(&child_session_notification(update));
+            let [AgentStreamEvent::AcpToolCall(data)] = &events[..] else {
+                panic!("expected one tool call, got {events:?}");
+            };
+            assert_eq!(data.update.tool_call_id, "ses_child:c1");
+            assert!(data.is_from_child_session());
+        }
+    }
+
     #[test]
     fn session_tool_call_update_omits_missing_fields_for_frontend_merge() {
         let notif = SessionNotification::new(

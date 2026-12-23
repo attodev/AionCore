@@ -13,7 +13,7 @@ use super::session_updates::{AvailableCommandsEventData, PlanEventData, Thinking
 use super::tool_call::{
     AcpToolCallContentItem, AcpToolCallEventData, AcpToolCallKind, AcpToolCallLocationItem,
     AcpToolCallSessionUpdateKind, AcpToolCallStatus, AcpToolCallTextBlock, AcpToolCallTextBlockType,
-    AcpToolCallUpdateData,
+    AcpToolCallUpdateData, is_child_session_meta,
 };
 use super::{AgentStreamEvent, TextEventData};
 
@@ -21,6 +21,11 @@ use super::{AgentStreamEvent, TextEventData};
 pub(crate) fn session_notification_to_events(notif: &SessionNotification) -> Vec<AgentStreamEvent> {
     let session_id = notif.session_id.to_string();
     let mut events = Vec::new();
+
+    // fork(opencode): keep a subagent's prose out of the parent's reply
+    if belongs_to_child_transcript(&notif.update) {
+        return events;
+    }
 
     match &notif.update {
         SessionUpdate::AgentMessageChunk(chunk) => {
@@ -140,6 +145,21 @@ pub(crate) fn session_notification_to_events(notif: &SessionNotification) -> Vec
     }
 
     events
+}
+
+/// A subagent runs concurrently with its parent and shares its ACP stream, so its
+/// prose would interleave with the parent's word by word, and its plan or usage
+/// would replace the parent's. opencode hands the finished result to the parent,
+/// which reports it in its own words. Tool calls pass: they carry their own ids and
+/// the user must be able to see and approve them.
+fn belongs_to_child_transcript(update: &SessionUpdate) -> bool {
+    let meta = match update {
+        SessionUpdate::AgentMessageChunk(chunk) | SessionUpdate::AgentThoughtChunk(chunk) => chunk.meta.as_ref(),
+        SessionUpdate::Plan(plan) => plan.meta.as_ref(),
+        SessionUpdate::UsageUpdate(usage) => usage.meta.as_ref(),
+        _ => None,
+    };
+    is_child_session_meta(meta)
 }
 
 pub(crate) fn permission_request_to_event_data(request: &RequestPermissionRequest) -> AcpPermissionEventData {

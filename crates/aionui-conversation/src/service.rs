@@ -715,6 +715,7 @@ impl ConversationService {
             persistence: self.runtime_persistence(),
             runtime_state: Arc::clone(&self.runtime_state),
             title_only,
+            reports_between_turns: matches!(agent, AgentInstance::Acp(mgr) if mgr.backend() == Some("opencode")), // fork(opencode)
             pending_started_ttl: crate::background_stream::PENDING_STARTED_TTL,
         };
         let rx = agent.subscribe();

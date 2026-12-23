@@ -17,6 +17,7 @@ files=(
   crates/aionui-ai-agent/src/factory/opencode_fork.rs
   crates/aionui-ai-agent/src/factory/opencode_shell_env.js
   crates/aionui-conversation/src/background_stream/permission_fork.rs
+  crates/aionui-conversation/src/background_stream/report_fork.rs
   docs/fork/opencode-probe-notes.md
   docs/fork/opencode-overlay.md
 )
@@ -50,6 +51,16 @@ hook $F/acp.rs 'super::opencode_fork::apply_opencode_env(&deps, &ctx, &config, &
 B=crates/aionui-conversation/src/background_stream.rs
 hook $B 'mod permission_fork; // fork(opencode)' 'permission_fork module declaration'
 hook $B 'self.forward_permission_between_turns(&ev); // fork(opencode)' 'between-turn permission delivery'
+hook $B 'mod report_fork; // fork(opencode)' 'report_fork module declaration'
+hook $B 'pub reports_between_turns: bool, // fork(opencode)' 'between-turn report switch'
+hook $B 'reports_between_turns: false, // fork(opencode)' 'between-turn report switch in the test rig'
+hook $B 'self.deliver_report_between_turns(&ev, &mut rx).await; // fork(opencode)' 'between-turn report delivery'
+hook crates/aionui-conversation/src/service.rs '// fork(opencode)' 'between-turn reports limited to opencode'
+hook crates/aionui-ai-agent/src/manager/acp/agent_event_tracker.rs '// fork(opencode): a subagent may work long after its turn' 'subagent output counts as activity'
+E=crates/aionui-ai-agent/src/protocol/events
+hook $E/tool_call.rs "/// fork(opencode): \`_meta\` key opencode puts on" 'subagent update marker'
+hook $E/translate.rs "// fork(opencode): keep a subagent's prose out of the parent's reply" 'subagent prose filter'
+hook crates/aionui-conversation/src/stream_relay.rs '// fork(opencode): a subagent works alongside its parent' 'subagent tool calls keep the reply whole'
 hook crates/aionui-ai-agent/src/factory/context.rs 'pub source: Option<String>, // fork(opencode)' 'conversation source field'
 hook crates/aionui-ai-agent/src/factory/context.rs 'source: context.conversation.source.clone(), // fork(opencode)' 'conversation source for unattended detection'
 hook crates/aionui-api-types/src/agent_build_extra.rs 'pub unattended: bool,' 'unattended build field'

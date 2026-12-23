@@ -40,6 +40,22 @@ pub struct AcpToolCallEventData {
     pub meta: Option<SdkMeta>,
 }
 
+/// fork(opencode): `_meta` key opencode puts on every update it relays from a subagent's session
+/// into the parent's stream (verified: captured `opencode acp` 2.6.7 output).
+const OPENCODE_CHILD_SESSION_META: &str = "opencode/child-session";
+
+/// Whether an ACP update's `_meta` attributes it to a subagent's session.
+pub(super) fn is_child_session_meta(meta: Option<&SdkMeta>) -> bool {
+    meta.is_some_and(|meta| meta.contains_key(OPENCODE_CHILD_SESSION_META))
+}
+
+impl AcpToolCallEventData {
+    /// `true` when a subagent made this call, not the agent the user talks to.
+    pub fn is_from_child_session(&self) -> bool {
+        is_child_session_meta(self.meta.as_ref())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AcpToolCallUpdateData {
     #[serde(rename = "sessionUpdate")]

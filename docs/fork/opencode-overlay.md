@@ -19,6 +19,7 @@ Each source file starts with a `// fork(opencode): ... — see docs/fork/opencod
 | `crates/aionui-ai-agent/src/factory/opencode_fork.rs` | Provider config JSON and the environment overlay for the `opencode` backend |
 | `crates/aionui-ai-agent/src/factory/opencode_shell_env.js` | opencode plugin that hides the gateway key from shell commands |
 | `crates/aionui-conversation/src/background_stream/permission_fork.rs` | Sends an ACP permission request that arrives between turns to the UI |
+| `crates/aionui-conversation/src/background_stream/report_fork.rs` | Shows and stores what opencode sends after a turn: the parent's report on a subagent, and the subagent's tool calls |
 | `docs/fork/opencode-probe-notes.md` | Observed facts about opencode 2.6.7 that the overlay relies on |
 | `scripts/fork/check-opencode-overlay.sh` | Verifies files and hooks are present |
 | `docs/fork/opencode-overlay.md` | This document |
@@ -40,6 +41,12 @@ Every hook carries the marker `fork(opencode)`. Find them all with `grep -rn "fo
 | `crates/aionui-cron/src/executor.rs` | `extra.insert("unattended"...); // fork(opencode)` | Marks a conversation created for one scheduled run | In `build_conversation_extra`, inside the `NewConversationExecution` branch only |
 | `crates/aionui-conversation/src/background_stream.rs` | `mod permission_fork; // fork(opencode)` | Declare module | Add above the `use` lines |
 | `crates/aionui-conversation/src/background_stream.rs` | `self.forward_permission_between_turns(&ev); // fork(opencode)` | An opencode subagent outlives the turn that started it. Without this its approval request reaches no one: the conversation stays in `waiting_confirmation` and the card only appears after the conversation is reopened | First statement inside `if self.title_only {`, before the `continue`. Drop both lines and the file if upstream delivers between-turn ACP content (iOfficeAI/AionCore#1045) |
+| `crates/aionui-conversation/src/background_stream.rs` | `mod report_fork;`, the `reports_between_turns` field (and `false` in the test rig) and `self.deliver_report_between_turns(&ev, &mut rx).await;`, all `// fork(opencode)` | opencode reports a subagent's result in an unprompted round after the turn; without this the report is neither shown nor stored and the subagent's tool cards stay "running" | The call goes right after `forward_permission_between_turns`. Drop together with it |
+| `crates/aionui-conversation/src/service.rs` | `reports_between_turns: matches!(...)` in `ensure_background_watcher`, `// fork(opencode)` | Limits this to opencode; what other ACP agents send between turns is unverified | In the `BackgroundStreamWatcher` literal |
+| `crates/aionui-ai-agent/src/manager/acp/agent_event_tracker.rs` | `this.runtime.bump_activity();` under a `// fork(opencode)` comment | The idle scanner must not stop an opencode whose subagent is still producing output | First statement of the receive loop |
+| `crates/aionui-ai-agent/src/protocol/events/tool_call.rs` | `OPENCODE_CHILD_SESSION_META`, `is_child_session_meta`, `AcpToolCallEventData::is_from_child_session` | Recognises updates opencode relays from a subagent's session | Next to `AcpToolCallEventData` |
+| `crates/aionui-ai-agent/src/protocol/events/translate.rs` | the `belongs_to_child_transcript` check and function | A subagent streams at the same time as its parent; without this both texts are mixed word by word into one message | First statement of `session_notification_to_events` after `events` is created. Tool calls must keep passing |
+| `crates/aionui-conversation/src/stream_relay.rs` | `if !data.is_from_child_session() {` around the two segment-closing calls | A subagent's tool call must not cut the parent's sentence in two | In the `AcpToolCall` arm only. The AionUi overlay has the matching rule for the live list |
 | `crates/aionui-runtime/Cargo.toml` | `wiremock.workspace = true # fork(opencode)` in `[dev-dependencies]` | Download tests | Re-add at the end of the section; if missing from the workspace table add it to the root `Cargo.toml` too |
 
 ## Mechanical / generated changes
@@ -131,6 +138,8 @@ The branch is kept as three commits: (1) fork-owned files, (2) hooks and mechani
 - Installer packaging and a fork release are not done.
 - After a re-login a running opencode process keeps the old key until its runtime is restarted.
 - An approved shell command can still get the API key on purpose, by reading the environment of the parent opencode process (`ps eww -p $PPID`), because both run as the same user. Stdio MCP servers inherit opencode's whole environment, key included. Closing either needs the key kept out of the opencode process, e.g. a local proxy in AionCore.
+- opencode does not mark the end of a report it sends between turns, so AionCore ends it after 5 s without output (180 s after a tool call or a thought). A longer pause splits the report into two messages.
+- An idle opencode process is stopped after 10 minutes without output, and with it a subagent whose single command runs silently for longer than that after the turn has ended.
 - A scheduled task bound to an existing conversation still blocks on its first approval request until it is answered.
 - The scratch directory used for downloads lives inside `--bundle-out` and can be left behind if the process is killed.
 - The comment and `--help` text in `cmd_prepare_managed_resources.rs` still say no CLIs are bundled; left untouched to keep the upstream diff minimal.

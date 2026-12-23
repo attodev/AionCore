@@ -584,9 +584,13 @@ impl StreamRelay {
                         }
                         AgentStreamEvent::AcpToolCall(data) => {
                             attempt.saw_tool_or_side_effect = true;
-                            self.complete_active_thinking(&mut active_thinking).await;
-                            self.close_active_text_segment(&mut active_text, &mut text_segments, "finish")
-                                .await;
+                            // fork(opencode): a subagent works alongside its parent: its calls arrive
+                            // mid-sentence and must not cut the parent's message in two.
+                            if !data.is_from_child_session() {
+                                self.complete_active_thinking(&mut active_thinking).await;
+                                self.close_active_text_segment(&mut active_text, &mut text_segments, "finish")
+                                    .await;
+                            }
                             self.forward_to_websocket(&event);
                             self.adapter.persist_acp_tool_call(data).await;
                         }
@@ -2669,6 +2673,77 @@ mod tests {
         assert_eq!(merged["input"]["prompt"], "a cat");
         assert_eq!(merged["output"], "image.png");
         assert_eq!(merged["description"], "Generate image");
+    }
+
+    /// A subagent works next to its parent, so its tool calls land in the middle of
+    /// the parent's sentence. They must not cut that sentence (or thought) in two;
+    /// the parent's own tool calls still do.
+    #[tokio::test]
+    async fn child_session_tool_call_does_not_split_the_parent_reply() {
+        use aionui_ai_agent::protocol::events::tool_call::AcpToolCallEventData;
+
+        async fn run_with(meta: serde_json::Value) -> Vec<MessageRow> {
+            let repo = Arc::new(RecordingRepo::new());
+            let bus = Arc::new(aionui_realtime::BroadcastEventBus::new(64));
+            let (tx, _) = broadcast::channel(64);
+            let relay = StreamRelay::new(
+                "conv-1".into(),
+                "asst-1".into(),
+                "turn-1".into(),
+                "user-1".into(),
+                repo.clone(),
+                bus,
+            );
+            let rx = tx.subscribe();
+            let tool: AcpToolCallEventData = serde_json::from_value(json!({
+                "session_id": "ses_parent",
+                "update": { "sessionUpdate": "tool_call", "tool_call_id": "ses_child:c1", "status": "pending", "title": "d: shell" },
+                "_meta": meta
+            }))
+            .unwrap();
+            let thinking = |content: &str| {
+                AgentStreamEvent::Thinking(ThinkingEventData {
+                    content: content.into(),
+                    subject: None,
+                    duration: None,
+                    status: Some("in_progress".into()),
+                })
+            };
+            let text = |content: &str| {
+                AgentStreamEvent::Text(TextEventData {
+                    content: content.into(),
+                })
+            };
+
+            tx.send(thinking("let me ")).unwrap();
+            tx.send(AgentStreamEvent::AcpToolCall(tool.clone())).unwrap();
+            tx.send(thinking("wait")).unwrap();
+            tx.send(text("Launched a ")).unwrap();
+            tx.send(AgentStreamEvent::AcpToolCall(tool)).unwrap();
+            tx.send(text("subagent.")).unwrap();
+            tx.send(AgentStreamEvent::Finish(FinishEventData::default())).unwrap();
+            relay.consume(rx).await;
+            repo.take_inserts()
+        }
+        let count = |rows: &[MessageRow], kind: &str| rows.iter().filter(|m| m.r#type == kind).count();
+
+        let child =
+            run_with(json!({ "opencode/child-session": { "id": "ses_child", "parentID": "ses_parent", "depth": 1 } }))
+                .await;
+        assert_eq!(count(&child, "text"), 1, "the reply must stay one message");
+        assert_eq!(count(&child, "thinking"), 1, "the thought must stay one card");
+        assert!(
+            count(&child, "acp_tool_call") >= 1,
+            "the child's tool call must still be stored"
+        );
+
+        let own = run_with(json!({})).await;
+        assert_eq!(
+            count(&own, "text"),
+            2,
+            "the parent's own tool call still splits the reply"
+        );
+        assert_eq!(count(&own, "thinking"), 2);
     }
 
     #[tokio::test]

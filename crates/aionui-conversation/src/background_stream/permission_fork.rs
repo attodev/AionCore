@@ -78,6 +78,7 @@ mod tests {
             persistence: RuntimePersistenceCoordinator::new(Arc::clone(&runtime_state)),
             runtime_state: Arc::clone(&runtime_state),
             title_only: true,
+            reports_between_turns: false,
             pending_started_ttl: PENDING_STARTED_TTL,
         };
         let events = bus.subscribe();
