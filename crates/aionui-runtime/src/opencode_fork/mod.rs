@@ -133,9 +133,9 @@ mod tests {
     }
 
     #[test]
-    fn lock_parses_and_pins_2_3_2() {
+    fn lock_parses_and_pins_2_6_7() {
         let lock = opencode_lock();
-        assert_eq!(lock.version, "2.3.2");
+        assert_eq!(lock.version, "2.6.7");
         let asset = locked_asset("linux-x64").expect("linux asset");
         assert_eq!(asset.file, "opencode-linux-x64.tar.gz");
         assert_eq!(asset.sha256.len(), 64);

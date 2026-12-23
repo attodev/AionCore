@@ -1,4 +1,4 @@
-# opencode probe notes (pinned: 2.3.2)
+# opencode probe notes (pinned: 2.6.7)
 
 Recorded 2026-11-17 on linux-x64 against a local new-api gateway with a mock upstream.
 These are observations the opencode overlay relies on. Re-run them whenever the pinned
@@ -44,6 +44,26 @@ The pin moved from 2.3.0 to 2.3.2. The rows above were recorded for 2.3.0 on lin
 | Workspace instruction files | With the overlay environment, neither `<cwd>/CLAUDE.md` nor `<cwd>/AGENTS.md` content appears in the request, on 2.3.0 and 2.3.2 alike. An `AGENTS.md` placed in `OPENCODE_CONFIG_DIR` is sent (the overlay keeps that directory empty); `~/.config/opencode/AGENTS.md` is not |
 
 Not re-run for 2.3.2: everything on linux-x64, the AionCore end-to-end rows (model and mode override through a real conversation), "Key on disk", "Extra downloads", `debug config` / `debug agents` checks, and the "Other routes" row. 2.3.1 also changed defaults the overlay does not control: a shell command that outlives its timeout now continues in the background, and compaction summaries are written in the background (`compaction.background`).
+
+## 2.6.7 re-check (2026-12-24, darwin-arm64)
+
+The pin moved from 2.3.2 to 2.6.7. Run on macOS arm64 with the final overlay environment, a throwaway `HOME`, and a local stub in place of the gateway. The first four rows were run against both 2.3.2 and 2.6.7.
+
+| Question | 2.6.7 result |
+|---|---|
+| Provider restriction | Managed overlay with `evil` providers in the global config and both project locations: model options are `['newapi/a']`; prompts go only to `/v1/chat/completions` on the configured base URL with the overlay key. Same as 2.3.2 |
+| Deny-all | `session/new` fails with `No models are available` (`errorName: CatalogNotReady`), also with `evil` configs and `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` set. Same as 2.3.2 |
+| ACP surface | Same `initialize` capabilities, `configOptions` (`model`, `effort`, `mode` = `build` / `plan`) and tool names. New: a `session_info_update` during the first turn |
+| Shell tool | In `build` mode a `shell` call runs without a `session/request_permission`, and the command can read `AIONUI_NEWAPI_KEY`. Same as 2.3.2 |
+| Pinned assets | `opencode-linux-x64.tar.gz` SHA-256 `528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217`; `opencode-darwin-arm64.zip` SHA-256 `d9e33dc8611784f98bfdf290a43fa3cd08c6c3da81e241bea583fe09c728ce51`. Both downloaded and hashed locally; they match the digests GitHub publishes. `opencode --version` prints `v2.6.7` |
+| Model and mode switch | `session/set_config_option` to `newapi/b` and `plan` is applied; the gateway receives `b` |
+| `~/.claude/CLAUDE.md` | Not sent with `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`; still sent without it, so the flag is still needed |
+| Workspace instruction files | `<cwd>/CLAUDE.md` and `<cwd>/AGENTS.md` do not appear in the request |
+| Key on disk | Not found under the throwaway `HOME`, config dir or workspace |
+| Session database | A session created by 2.3.2 loads and continues in 2.6.7, and then loads again in 2.3.2. Upstream calls its SQLite migrations forward-only, so only this small case is known to work backwards |
+| AionCore end to end | `prepare-managed-resources` bundles 2.6.7; AionCore in bundled mode, after a stubbed newapi login, creates a conversation with `newapi/gpt-b` and `plan`, stores the reply, and resumes it with its history after an AionCore restart |
+
+Not run for 2.6.7: anything on linux-x64 (only the asset hash was checked), a real gateway or model, MCP servers through ACP, `debug config` / `debug agents`, and the "Other routes" row.
 
 Not covered: Windows and macOS, tool calls with a real model, permission prompts, session
 resume, MCP servers passed through ACP.

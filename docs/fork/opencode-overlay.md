@@ -4,7 +4,7 @@ Overlay base: 503a8719 (update this after each upstream sync)
 
 Requires the newapi overlay, branch `feat/newapi-login`, applied first (see `docs/fork/newapi-overlay.md`). This overlay is branch `feat/opencode-code-tab`, stacked on top of it.
 
-Bundles a pinned opencode (version `2.3.2`) with AionCore and launches it as an ACP agent that can only talk to the newapi gateway. The executable is resolved from an env override, then the managed-resources bundle, then PATH. When the `opencode` backend is spawned, AionCore always injects an environment overlay: with a usable `newapi-managed` provider it carries a newapi-only provider config and the key; without one it carries a deny-all config and an empty `AIONUI_NEWAPI_KEY` (fail closed). Logic lives in new files; every edit to an upstream file is a single marked line (`fork(opencode)`).
+Bundles a pinned opencode (version `2.6.7`) with AionCore and launches it as an ACP agent that can only talk to the newapi gateway. The executable is resolved from an env override, then the managed-resources bundle, then PATH. When the `opencode` backend is spawned, AionCore always injects an environment overlay: with a usable `newapi-managed` provider it carries a newapi-only provider config and the key; without one it carries a deny-all config and an empty `AIONUI_NEWAPI_KEY` (fail closed). Logic lives in new files; every edit to an upstream file is a single marked line (`fork(opencode)`).
 
 ## Fork-owned files
 
@@ -17,7 +17,7 @@ Each source file starts with a `// fork(opencode): ... — see docs/fork/opencod
 | `crates/aionui-runtime/src/opencode_fork/bundle.rs` | Download of the locked asset, SHA-256 check, tar.gz / zip extraction, placement in the bundle |
 | `crates/aionui-app/src/commands/opencode_bundle_fork.rs` | Glue that runs the bundling step inside `prepare-managed-resources` |
 | `crates/aionui-ai-agent/src/factory/opencode_fork.rs` | Provider config JSON and the environment overlay for the `opencode` backend |
-| `docs/fork/opencode-probe-notes.md` | Observed facts about opencode 2.3.2 that the overlay relies on |
+| `docs/fork/opencode-probe-notes.md` | Observed facts about opencode 2.6.7 that the overlay relies on |
 | `scripts/fork/check-opencode-overlay.sh` | Verifies files and hooks are present |
 | `docs/fork/opencode-overlay.md` | This document |
 
@@ -46,7 +46,7 @@ Every hook carries the marker `fork(opencode)`. Find them all with `grep -rn "fo
 
 | Item | Value |
 | --- | --- |
-| Pinned version | `2.3.2` (`crates/aionui-runtime/resources/opencode-lock.json`) |
+| Pinned version | `2.6.7` (`crates/aionui-runtime/resources/opencode-lock.json`) |
 | Locked platforms | `linux-x64` (asset `opencode-linux-x64.tar.gz`) and `darwin-arm64` (asset `opencode-darwin-arm64.zip`) |
 | Executable resolution | `AIONUI_OPENCODE_BIN` (absolute path to a regular file) → bundle (`cli_sources("opencode", <locked version>, <runtime key>)`) → PATH. Applied only when the command is exactly `opencode`; other commands resolve as before. The source (env override / bundle / PATH) is logged once per process at `info`; a PATH hit logs a `warn` that the pinned version is not in use. |
 | Download base | `AIONUI_OPENCODE_DOWNLOAD_BASE` (default `https://github.com/anomalyco/opencode/releases/download`; `v<version>/<file>` is appended) |
@@ -67,7 +67,7 @@ Every hook carries the marker `fork(opencode)`. Find them all with `grep -rn "fo
 
 ## Bumping the pinned opencode version
 
-1. Edit `version` and the asset `sha256` (and `file` if the name changed) in `crates/aionui-runtime/resources/opencode-lock.json`. Update the version string in this document, the `LOCK_VERSION` constant in `scripts/fork/check-opencode-overlay.sh`, the hard-coded version and file name in the test `lock_parses_and_pins_2_3_2` (`crates/aionui-runtime/src/opencode_fork/mod.rs`), and the version reference in the AionUi-side doc (`AionUi/docs/fork/opencode-overlay.md`).
+1. Edit `version` and the asset `sha256` (and `file` if the name changed) in `crates/aionui-runtime/resources/opencode-lock.json`. Update the version string in this document, the `LOCK_VERSION` constant in `scripts/fork/check-opencode-overlay.sh`, the hard-coded version and file name in the test `lock_parses_and_pins_2_6_7` (`crates/aionui-runtime/src/opencode_fork/mod.rs`), and the version reference in the AionUi-side doc (`AionUi/docs/fork/opencode-overlay.md`).
    Adding a platform: add an `assets` entry keyed by the runtime key (`current_runtime_key()` value) with `file`, `sha256` and `executable`; `.tar.gz` and `.zip` assets are supported.
 2. Re-run every row of `docs/fork/opencode-probe-notes.md` against the new binary and update that file.
 3. If the config format changed, edit only `crates/aionui-ai-agent/src/factory/opencode_fork.rs`.

@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "2.3.2",
+  "version": "2.6.7",
   "assets": {
     "linux-x64": {
       "file": "opencode-linux-x64.tar.gz",
-      "sha256": "563b5d663637226b6e3bb4bb6803281bc39b0d2cd88db06d674b6420aab009b0",
+      "sha256": "528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217",
       "executable": "opencode"
     },
     "darwin-arm64": {
       "file": "opencode-darwin-arm64.zip",
-      "sha256": "31ab5a06a29edc7e49b895f35c2b64ebfe7c7f0437b0f2581b006efcd79fee1a",
+      "sha256": "d9e33dc8611784f98bfdf290a43fa3cd08c6c3da81e241bea583fe09c728ce51",
       "executable": "opencode"
     }
   }
